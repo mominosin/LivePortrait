@@ -339,7 +339,183 @@ python inference.py -s source.jpg -d my_video.mp4 --flag_crop_driving_video
 
 ## 10. パフォーマンス最適化
 
-### 10.1 torch.compileによる高速化（20-30%向上）
+### 10.1 パフォーマンス関連パラメータ詳細
+
+#### 精度設定（VRAM使用量・速度）
+
+| パラメータ | デフォルト | 範囲 | 説明 |
+|-----------|-----------|------|------|
+| `--flag_use_half_precision` | `True` | True/False | FP16(半精度)使用 |
+
+**効果:**
+- `True` (FP16): VRAM約250MB、高速処理、一部の古いGPUで黒画面になる可能性
+- `False` (FP32): VRAM約500MB、処理速度約1.5倍遅い、互換性高い
+
+```bash
+# FP16（デフォルト・高速）
+python inference.py -s source.jpg -d driving.mp4
+
+# FP32（互換性重視・黒画面対策）
+python inference.py -s source.jpg -d driving.mp4 --no_flag_use_half_precision
+```
+
+---
+
+#### 入力解像度設定
+
+| パラメータ | デフォルト | 推奨範囲 | 説明 |
+|-----------|-----------|---------|------|
+| `--source_max_dim` | `1280` | 512〜1920 | 入力画像/動画の最大辺 |
+| `--source_division` | `2` | 2 | 解像度の割り切れる数 |
+
+**効果:**
+| 値 | VRAM使用量 | 処理速度 | 出力品質 |
+|----|-----------|---------|---------|
+| 512 | 最小 | 最速 | 低（テスト向け） |
+| 720 | 少 | 速い | 中 |
+| **1280** | 中 | 標準 | 高（推奨） |
+| 1920 | 多 | 遅い | 最高（4K素材向け） |
+
+```bash
+# 低VRAM環境（T4等）
+python inference.py -s source.jpg -d driving.mp4 --source_max_dim 720
+
+# 高品質出力（A100/V100）
+python inference.py -s source.jpg -d driving.mp4 --source_max_dim 1920
+```
+
+---
+
+#### torch.compile最適化
+
+| パラメータ | デフォルト | 範囲 | 説明 |
+|-----------|-----------|------|------|
+| `--flag_do_torch_compile` | `False` | True/False | PyTorch 2.0コンパイル最適化 |
+
+**効果:**
+- `False`: 初回起動が速い、標準速度
+- `True`: 初回に約60秒のコンパイル時間、以降20-30%高速化
+
+**制限事項:**
+- Linux専用（Windows/macOS非対応）
+- CUDA 11.7以上推奨
+- 初回実行時のみコンパイルが発生
+
+```bash
+# バッチ処理時に有効（初回コストを償却）
+python inference.py -s source.jpg -d driving.mp4 --flag_do_torch_compile
+```
+
+---
+
+#### 顔検出パラメータ
+
+| パラメータ | デフォルト | 推奨範囲 | 説明 |
+|-----------|-----------|---------|------|
+| `--det_thresh` | `0.15` | 0.05〜0.5 | 顔検出の信頼度閾値 |
+| `--scale` | `2.3` | 1.5〜3.0 | クロップ領域のスケール |
+
+**det_thresh の効果:**
+| 値 | 検出感度 | 誤検出リスク | 用途 |
+|----|---------|-------------|------|
+| 0.05 | 最高 | 高 | 小さい顔、横顔、遮蔽あり |
+| **0.15** | 高 | 中 | 標準（推奨） |
+| 0.3 | 中 | 低 | 正面顔のみ、高精度 |
+| 0.5 | 低 | 最低 | 非常にクリアな正面顔のみ |
+
+**scale の効果:**
+| 値 | クロップ範囲 | 用途 |
+|----|------------|------|
+| 1.5 | 顔を大きくクロップ | クローズアップ |
+| **2.3** | 標準 | 一般的な用途 |
+| 3.0 | 顔を小さくクロップ | 首や肩も含める |
+
+```bash
+# 小さい顔や横顔を検出
+python inference.py -s source.jpg -d driving.mp4 --det_thresh 0.05
+
+# 顔周辺を広くクロップ
+python inference.py -s source.jpg -d driving.mp4 --scale 3.0
+```
+
+---
+
+#### スムージング設定
+
+| パラメータ | デフォルト | 推奨範囲 | 説明 |
+|-----------|-----------|---------|------|
+| `--driving_smooth_observation_variance` | `3e-7` | 1e-8〜1e-5 | 動画のスムージング強度 |
+
+**効果:**
+| 値 | スムージング | モーション精度 | 用途 |
+|----|-------------|---------------|------|
+| 1e-8 | 弱 | 高 | 細かい動きを維持 |
+| **3e-7** | 中 | 中 | 標準（推奨） |
+| 1e-6 | 強 | 低 | ジッター低減 |
+| 1e-5 | 最強 | 最低 | 非常に滑らか（動き鈍化） |
+
+```bash
+# ジッターを抑制したい場合
+python inference.py -s source.mp4 -d driving.mp4 --driving_smooth_observation_variance 1e-6
+
+# 細かい動きを維持したい場合
+python inference.py -s source.mp4 -d driving.mp4 --driving_smooth_observation_variance 1e-8
+```
+
+---
+
+#### 出力品質設定（inference_config.py で変更）
+
+| 設定 | デフォルト | 推奨範囲 | 説明 |
+|-----|-----------|---------|------|
+| `crf` | `15` | 0〜51 | 動画品質（低いほど高品質） |
+| `output_fps` | `25` | 15〜60 | 出力フレームレート |
+
+**crf の効果:**
+| 値 | ファイルサイズ | 品質 | 用途 |
+|----|--------------|------|------|
+| 0 | 最大 | ロスレス | アーカイブ |
+| **15** | 大 | 高品質 | 本番用（推奨） |
+| 23 | 中 | 良好 | Web配信 |
+| 28 | 小 | 標準 | プレビュー |
+| 35+ | 最小 | 低 | テスト用 |
+
+---
+
+#### モーション強度設定
+
+| パラメータ | デフォルト | 推奨範囲 | 説明 |
+|-----------|-----------|---------|------|
+| `--driving_multiplier` | `1.0` | 0.5〜2.0 | モーション強度倍率 |
+
+**効果:**
+| 値 | 動きの強さ | 用途 |
+|----|-----------|------|
+| 0.5 | 控えめ | 微細な表情変化 |
+| **1.0** | 標準 | 一般用途 |
+| 1.5 | 強調 | 表情を目立たせたい |
+| 2.0 | 最大 | 誇張表現（Animalsモード向け） |
+
+```bash
+# 表情を強調
+python inference.py -s source.jpg -d driving.mp4 --driving_multiplier 1.5
+
+# 控えめな動き
+python inference.py -s source.jpg -d driving.mp4 --driving_multiplier 0.7
+```
+
+---
+
+### 10.2 GPU別推奨設定
+
+| GPU | VRAM | source_max_dim | half_precision | torch_compile |
+|-----|------|---------------|----------------|---------------|
+| T4 | 16GB | 720〜1280 | True | True |
+| A10G | 24GB | 1280〜1920 | True | True |
+| V100 | 16GB | 1280 | True | True |
+| A100 | 40GB | 1920 | True | True |
+
+### 10.3 torch.compileによる高速化（20-30%向上）
 ```bash
 # 初回は最適化に約1分かかる
 python app.py --flag_do_torch_compile
@@ -349,7 +525,7 @@ python inference.py -s source.jpg -d driving.mp4 --flag_do_torch_compile
 ```
 ※ Linux専用。Windows/macOSでは非対応
 
-### 10.2 バッチ処理スクリプト例
+### 10.4 バッチ処理スクリプト例
 ```bash
 #!/bin/bash
 # batch_process.sh
@@ -368,7 +544,7 @@ for source in $SOURCE_DIR/*.jpg; do
 done
 ```
 
-### 10.3 マルチGPU活用
+### 10.5 マルチGPU活用
 ```bash
 # GPU 0で実行
 python inference.py --device_id 0 -s source1.jpg -d driving.mp4
@@ -377,13 +553,13 @@ python inference.py --device_id 0 -s source1.jpg -d driving.mp4
 python inference.py --device_id 1 -s source2.jpg -d driving.mp4
 ```
 
-### 10.4 メモリ最適化
+### 10.6 メモリ最適化
 ```bash
 # VRAMが不足する場合はFP32に切り替え（処理は遅くなる）
 python inference.py --no_flag_use_half_precision
 ```
 
-### 10.5 ベンチマーク実行
+### 10.7 ベンチマーク実行
 ```bash
 python speed.py
 ```
