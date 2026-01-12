@@ -154,10 +154,41 @@ cd ~/LivePortrait
 
 ## 6. 事前学習済みモデルのダウンロード
 
-### HuggingFace経由（推奨）
+### 方法1: Pythonスクリプト経由（推奨）
+
+`huggingface-cli`コマンドがバージョンによって動作しない場合があるため、Pythonスクリプトでのダウンロードを推奨します。
+
 ```bash
-pip install -U "huggingface_hub[cli]"
+pip install huggingface_hub
+
+python -c "
+from huggingface_hub import snapshot_download
+snapshot_download(
+    repo_id='KlingTeam/LivePortrait',
+    local_dir='pretrained_weights',
+    ignore_patterns=['*.git*', 'README.md', 'docs/*']
+)
+print('Download complete!')
+"
+```
+
+### 方法2: huggingface-cli経由
+
+huggingface_hub v0.x 系を使用する場合:
+```bash
+# バージョン指定でインストール（transformersとの互換性維持）
+pip install "huggingface_hub>=0.19.3,<1.0"
 huggingface-cli download KlingTeam/LivePortrait --local-dir pretrained_weights --exclude "*.git*" "README.md" "docs"
+```
+
+### 方法3: gitでクローン
+
+```bash
+# Git LFSが必要
+sudo apt install git-lfs
+git lfs install
+
+git clone https://huggingface.co/KlingTeam/LivePortrait pretrained_weights
 ```
 
 ### ダウンロード確認
